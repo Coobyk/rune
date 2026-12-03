@@ -565,6 +565,8 @@ pub(super) fn submit_and_present_window(
     let defer_to_slot = false;
     #[cfg(all(target_os = "windows", feature = "windows-system-material"))]
     let mut materials_ok = true;
+    #[cfg(target_os = "windows")]
+    let mut dropped_stash = false;
     if defer_to_slot {
         #[cfg(target_os = "windows")]
         {
@@ -577,6 +579,7 @@ pub(super) fn submit_and_present_window(
         #[cfg(target_os = "windows")]
         if l.native.pending_present.take().is_some() {
             crate::window::win32::hoptrace::hop("stale", 0);
+            dropped_stash = true;
         }
         #[cfg(all(target_os = "windows", feature = "windows-system-material"))]
         {
@@ -592,15 +595,20 @@ pub(super) fn submit_and_present_window(
         }
         #[cfg(not(any(target_os = "macos", all(target_os = "windows", feature = "windows-system-material"))))]
         gpu.queue.present(frame);
-        #[cfg(all(target_os = "macos", not(feature = "windows-system-material")))]
-        gpu.queue.present(frame);
     }
     present_stage.end();
     #[cfg(target_os = "windows")]
     crate::window::win32::hoptrace::hop(if defer_to_slot { "pres" } else { "pres" }, 0);
-    // `frame` has been consumed by `queue.present` or is held in `pending_present` (released
-    // when it presents or drops there): mark released before any post-present polls either way.
-    host.note_frame_texture_released();
+    // `frame` has been consumed by `queue.present` — or is held in `pending_present`, still
+    // outstanding until the slot's wake presents or drops it (both paths note the release).
+    // A stash this frame dropped as stale released its texture too.
+    if !defer_to_slot {
+        host.note_frame_texture_released();
+    }
+    #[cfg(target_os = "windows")]
+    if dropped_stash {
+        host.note_frame_texture_released();
+    }
     *present_returned = host.frame_reports.stamp();
     let (Some(l), Some((gpu, renderer))) = (host.win.as_mut(), host.gpu.as_mut()) else {
         return crate::time::now();

@@ -106,6 +106,7 @@ impl Host {
                 // while still full). A frame built ahead of the signal presents at once: its
                 // build overlapped the previous frame's rasterize and compose, so the signal
                 // meets it ready rather than starting its build then.
+                let mut stash_presented = false;
                 if let Some(w) = &mut self.win {
                     let back = w.native.slot.came_back();
                     crate::window::win32::hoptrace::hop("wake", back as u64);
@@ -116,6 +117,7 @@ impl Host {
                         if let Some((gpu, _)) = self.gpu.as_mut() {
                             gpu.queue.present(frame);
                         }
+                        stash_presented = true;
                         w.native.slot.presented();
                         w.request_redraw();
                         crate::window::win32::hoptrace::hop("rrq", 0);
@@ -123,6 +125,9 @@ impl Host {
                         w.request_redraw();
                         crate::window::win32::hoptrace::hop("rrq", 0);
                     }
+                }
+                if stash_presented {
+                    self.note_frame_texture_released();
                 }
             }
             #[cfg(not(target_os = "windows"))]

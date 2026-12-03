@@ -596,7 +596,9 @@ impl FrameHost for WindowFrame<'_> {
                 #[cfg(target_os = "windows")]
                 {
                     l.native.slot.reset();
-                    l.native.pending_present = None;
+                    if l.native.pending_present.take().is_some() {
+                        self.host.terminal_loss.texture_released();
+                    }
                 }
                 l.stop_pacing();
                 self.host.meter.set_pacing(l.pacing_state(false));

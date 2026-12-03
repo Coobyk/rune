@@ -29,8 +29,9 @@ impl Host {
                 native.materials.on_device_loss(native.mode.handover_mut());
             }
             w.native.slot.reset();
-            w.native.pending_present = None;
-            self.on_resize_sync_event(crate::window::win32::resize_sync::Event::DeviceLost);
+            if w.native.pending_present.take().is_some() {
+                self.terminal_loss.texture_released();
+            }            self.on_resize_sync_event(crate::window::win32::resize_sync::Event::DeviceLost);
         }
         #[cfg(all(target_os = "windows", feature = "windows-system-material"))]
         self.app.rt_mut().paint.set_windows_acrylic_materials(false);
@@ -139,8 +140,9 @@ impl Host {
                     && w.config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied,
             );
             w.native.slot.reset();
-            w.native.pending_present = None;
-            w.native.dxgi_present.reset();
+            if w.native.pending_present.take().is_some() {
+                self.terminal_loss.texture_released();
+            }            w.native.dxgi_present.reset();
             w.native.mode.rebind();
         }
         #[cfg(target_os = "macos")]
@@ -182,8 +184,9 @@ impl Host {
         // The old surface goes first: a DX12 surface takes the visual's content, and the
         // committed tree keeps showing its last frame until the new one commits.
         w.native.slot.reset();
-            w.native.pending_present = None;
-        w.native.dxgi_present.reset();
+            if w.native.pending_present.take().is_some() {
+                self.terminal_loss.texture_released();
+            }        w.native.dxgi_present.reset();
         w.damage.reset();
         drop(w.surface.take());
         self.frame_presented.reset();
@@ -198,8 +201,9 @@ impl Host {
         w.presented = None;
         w.damage.reset();
         w.native.slot.reset();
-            w.native.pending_present = None;
-        w.native.mode.rebind();
+            if w.native.pending_present.take().is_some() {
+                self.terminal_loss.texture_released();
+            }        w.native.mode.rebind();
         Ok(true)
     }
 
