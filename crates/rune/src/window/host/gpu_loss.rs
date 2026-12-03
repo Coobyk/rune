@@ -157,6 +157,7 @@ impl Host {
                 }
                 w.native.video_layers.release(w.native.mode.handover());
                 w.native.slot.reset();
+            w.native.pending_present = None;
                 let _ = w.native.poll_pace.step(crate::window::poll_pace::PollPaceEvent::Reset);
             }
             #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
@@ -301,6 +302,7 @@ impl Host {
         #[cfg(target_os = "windows")]
         {
             w.native.slot.reset();
+            w.native.pending_present = None;
         }
         drop(w.surface.take());
         #[cfg(target_os = "windows")]
@@ -401,6 +403,7 @@ impl Host {
                 !transparent && nvidia && w.config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied,
             );
             w.native.slot.reset();
+            w.native.pending_present = None;
             w.native.dxgi_present.reset();
             w.native.mode.rebind();
         }

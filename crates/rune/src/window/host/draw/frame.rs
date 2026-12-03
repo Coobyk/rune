@@ -5,6 +5,8 @@ impl FrameHost for WindowFrame<'_> {
     type Prepared = PreparedWindowFrame;
 
     fn gate(&mut self) -> Gate {
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("gate", 0);
         if self.host.poll_gpu_loss() { return Gate::Skip; }
         let launcher = self.host.launcher();
         let Some(l) = self.host.win.as_ref() else { return Gate::Skip };
@@ -56,7 +58,20 @@ impl FrameHost for WindowFrame<'_> {
         #[cfg(target_os = "windows")]
         if !hidden && let Some(l) = self.host.win.as_mut() && let Some(surface) = l.surface.as_ref() {
             let handle = self.host.native_handle.clone();
-            if l.native.slot.take_surface(surface, move || handle.send(WakeEvent::FrameSlot)) == slot::Take::Later { return Gate::Skip; }
+            let wake = move || {
+                crate::window::win32::hoptrace::hop("send", 0);
+                handle.send(WakeEvent::FrameSlot);
+            };
+            if l.native.slot.take_surface(surface, wake) == slot::Take::Later {
+                crate::window::win32::hoptrace::hop("g_later", 0);
+                // A frame already built ahead waits for the slot's signal: building over it
+                // wastes the work it holds. Without one, build now so the build overlaps the
+                // previous frame's rasterize and compose, and present when the slot signals.
+                if l.native.pending_present.is_some() {
+                    return Gate::Skip;
+                }
+            }
+            crate::window::win32::hoptrace::hop("g_take", 0);
         }
         let Some(l) = self.host.win.as_mut() else { return Gate::Skip };
         #[cfg(target_os = "windows")]
@@ -334,6 +349,8 @@ impl FrameHost for WindowFrame<'_> {
         #[cfg(target_os = "macos")]
         l.restore_hidden_drawable();
         let Some(surface) = l.surface.as_ref() else { return Acquire::Missed(Missed::Unconfigured) };
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("acq_s", 0);
         let frame = {
             let _acquire = StageGuard::enter(FrameStage::Acquire);
             match acquire(surface, gpu, &l.config, l.surface_ok, 1, &mut self.host.meter) {
@@ -344,6 +361,8 @@ impl FrameHost for WindowFrame<'_> {
                 Err(missed) => return Acquire::Missed(missed),
             }
         };
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("acq_e", 0);
         self.state.profile.mark_acquired();
         if !self.state.post_acquire_done {
             self.state.post_acquire_done = true;
@@ -564,6 +583,8 @@ impl FrameHost for WindowFrame<'_> {
     }
 
     fn settle(&mut self, submitted: Instant, info: &StepInfo) {
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("setl", 0);
         if self.host.poll_gpu_loss() { return; }
         let now = self.state.now.unwrap_or(submitted);
         if self.host.gpu.as_ref().is_none_or(|(gpu, _)| gpu.is_lost()) {
@@ -573,7 +594,10 @@ impl FrameHost for WindowFrame<'_> {
             self.host.reset_frame_presented();
             let outcome = if let Some(l) = self.host.win.as_mut() {
                 #[cfg(target_os = "windows")]
-                l.native.slot.reset();
+                {
+                    l.native.slot.reset();
+                    l.native.pending_present = None;
+                }
                 l.stop_pacing();
                 self.host.meter.set_pacing(l.pacing_state(false));
                 apply_lost_present_core(
@@ -673,7 +697,11 @@ impl FrameHost for WindowFrame<'_> {
             #[cfg(target_os = "macos")]
             if !l.native.pacing.as_mut().is_some_and(|p| p.start()) { l.backoff_step(BackoffEvent::At(now + TIMER_FRAME)); }
             #[cfg(not(target_os = "macos"))]
-            l.request_redraw();
+            {
+                #[cfg(target_os = "windows")]
+                crate::window::win32::hoptrace::hop("reqs", 0);
+                l.request_redraw();
+            }
             self.host.meter.set_pacing(l.pacing_state(true));
         } else if self.state.hidden {
             l.stop_pacing();

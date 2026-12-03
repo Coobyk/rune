@@ -18,6 +18,8 @@ impl Host {
     /// The system's paint (`RedrawRequested`), or one the loop runs for a window whose paint
     /// the system keeps putting off (`Redraw`).
     pub(in crate::window) fn paint(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("paint", 0);
         // The frame a due timer asked for drew, or ran covered in `draw`.
         if let Some(l) = &mut self.win { l.timer_frame.drawn(); }
         // AppKit paints off its own display link; elsewhere a paint holds what it asks for.
