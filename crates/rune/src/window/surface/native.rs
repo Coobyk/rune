@@ -131,6 +131,10 @@ pub(in crate::window) struct Native {
     pub(in crate::window) look: crate::window::win32::look::Look,
     /// Whether its swap chain can take the next frame (`slot`).
     pub(in crate::window) slot: crate::window::win32::slot::Slot,
+    /// A frame built ahead of swap-chain room, presented when the slot signals. Holding it lets
+    /// the next build overlap the previous frame's rasterize and compose instead of starting
+    /// only after the waitable object signals.
+    pub(in crate::window) pending_present: Option<wgpu::SurfaceTexture>,
     /// DXGI swap-chain presentation timestamp tracker for `App::on_frame_presented`.
     pub(in crate::window) dxgi_present: crate::window::win32::present_time::DxgiPresentTracker,
     /// Paces sub-frame `poll` wakes onto the display's vblank grid (`poll_pace`).

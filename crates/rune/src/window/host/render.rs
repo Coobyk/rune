@@ -481,6 +481,8 @@ pub(super) fn submit_and_present_window(
         let _submit = StageGuard::enter(FrameStage::Submit);
         renderer.submit(&gpu.queue, encoder);
     }
+    #[cfg(target_os = "windows")]
+    crate::window::win32::hoptrace::hop("subm", 0);
     // Drop the view before checking/presenting; never call `pre_present_notify()` (which arms an
     // unfulfillable Wayland frame callback) or `queue.present()` on a lost/latched device under
     // either `Terminal` or `Recover`.
@@ -553,21 +555,60 @@ pub(super) fn submit_and_present_window(
     }
     #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))))]
     let _ = drawable;
+    // The swap chain has no room for this frame yet (its slot's wait is still armed): the
+    // frame's build overlapped the previous frame's rasterize and compose, so hold it encoded
+    // and present it when the slot signals (`WakeEvent::FrameSlot`) instead of queuing past the
+    // compositor. Frames for windows drawing system materials present through their own path.
+    #[cfg(target_os = "windows")]
+    let defer_to_slot = l.native.slot.waiting();
+    #[cfg(not(target_os = "windows"))]
+    let defer_to_slot = false;
     #[cfg(all(target_os = "windows", feature = "windows-system-material"))]
-    let materials_ok = {
-        let rt = host.app.rt();
-        let draws = crate::system_material::windows_present_draws(rt);
-        let dark = rt.env.system_dark;
-        let native = &mut l.native;
-        native.materials.present(draws, dark, native.mode.handover_mut(), || {
-            gpu.queue.present(frame);
-        })
-    };
-    #[cfg(not(any(target_os = "macos", all(target_os = "windows", feature = "windows-system-material"))))]
-    gpu.queue.present(frame);
+    let mut materials_ok = true;
+    #[cfg(target_os = "windows")]
+    let mut dropped_stash = false;
+    if defer_to_slot {
+        #[cfg(target_os = "windows")]
+        {
+            crate::window::win32::hoptrace::hop("stash", 0);
+            l.native.pending_present = Some(frame);
+        }
+    } else {
+        // A frame presenting through the normal path is newer than anything held: a stale held
+        // frame (its wake still on its way) would overwrite newer content, so drop it.
+        #[cfg(target_os = "windows")]
+        if l.native.pending_present.take().is_some() {
+            crate::window::win32::hoptrace::hop("stale", 0);
+            dropped_stash = true;
+        }
+        #[cfg(all(target_os = "windows", feature = "windows-system-material"))]
+        {
+            materials_ok = {
+                let rt = host.app.rt();
+                let draws = crate::system_material::windows_present_draws(rt);
+                let dark = rt.env.system_dark;
+                let native = &mut l.native;
+                native.materials.present(draws, dark, native.mode.handover_mut(), || {
+                    gpu.queue.present(frame);
+                })
+            };
+        }
+        #[cfg(not(any(target_os = "macos", all(target_os = "windows", feature = "windows-system-material"))))]
+        gpu.queue.present(frame);
+    }
     present_stage.end();
-    // `frame` has been consumed by `queue.present`: mark released before any post-present polls.
-    host.note_frame_texture_released();
+    #[cfg(target_os = "windows")]
+    crate::window::win32::hoptrace::hop(if defer_to_slot { "pres" } else { "pres" }, 0);
+    // `frame` has been consumed by `queue.present` — or is held in `pending_present`, still
+    // outstanding until the slot's wake presents or drops it (both paths note the release).
+    // A stash this frame dropped as stale released its texture too.
+    if !defer_to_slot {
+        host.note_frame_texture_released();
+    }
+    #[cfg(target_os = "windows")]
+    if dropped_stash {
+        host.note_frame_texture_released();
+    }
     *present_returned = host.frame_reports.stamp();
     let (Some(l), Some((gpu, renderer))) = (host.win.as_mut(), host.gpu.as_mut()) else {
         return crate::time::now();
@@ -580,8 +621,15 @@ pub(super) fn submit_and_present_window(
     // A window that opened on the CPU is the GPU's from this frame (`linux::handover`).
     #[cfg(target_os = "linux")]
     crate::window::linux::handover::handed(l, gpu, readback);
+    // A frame held for the slot is not owed yet: the slot still tracks the previous frame, and
+    // the wake that presents it re-owes the slot and records its scanout tracking then.
     #[cfg(target_os = "windows")]
-    l.native.slot.presented();
+    if !defer_to_slot {
+        l.native.slot.presented();
+    }
+    // Scanout pairing is by present count and every frame still presents exactly once, in
+    // order, so recording holds for a deferred frame too; its timestamp is its submit rather
+    // than its present, which the scanout intervals it pairs into don't depend on.
     #[cfg(target_os = "windows")]
     if host.frame_presented.wanted()
         && !gpu.is_lost()

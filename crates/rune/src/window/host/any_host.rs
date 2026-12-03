@@ -440,6 +440,13 @@ impl Host {
     }
 
     fn new_events_in_turn(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("nwke", match cause {
+            StartCause::ResumeTimeReached { .. } => 1,
+            StartCause::Poll => 2,
+            StartCause::WaitCancelled { .. } => 3,
+            StartCause::Init => 4,
+        });
         if self.poll_gpu_loss() { return; }
         #[cfg(target_os = "macos")]
         if let Some(shadow) = self.win.as_ref().and_then(|w| w.native.shadow.as_ref()) { shadow.turn(); }
@@ -570,6 +577,8 @@ impl Host {
     }
 
     fn about_to_wait_in_turn(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        #[cfg(target_os = "windows")]
+        crate::window::win32::hoptrace::hop("atw", 0);
         if self.poll_gpu_loss() { return false; }
         if self.idle_geometry(event_loop) { return false; }
         if self.idle_placement(event_loop) { return false; }

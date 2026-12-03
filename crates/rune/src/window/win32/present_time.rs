@@ -347,6 +347,10 @@ impl DxgiPresentTracker {
                     let mut all_resolved = true;
                     for &p in pending {
                         if p == stats_u64 {
+                            if let Some(at) = presented_at {
+                                crate::window::win32::hoptrace::hop("scan", p);
+                                crate::window::win32::hoptrace::hop_at("scat", at);
+                            }
                             out.push((p, presented_at));
                         } else if p < stats_u64 {
                             // Superseded/dropped before scanout or overwritten before poll:

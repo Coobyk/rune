@@ -178,6 +178,7 @@ impl Slot {
                     }
                     WAIT_TIMEOUT => match Wait::register(object, timeout_ms, Box::new(wake)) {
                         Some(wait) => {
+                            crate::window::win32::hoptrace::hop("arm", 0);
                             *self = Slot::Waiting { wait, timeouts, probes };
                             Take::Later
                         }
@@ -325,11 +326,13 @@ impl Drop for Wait {
 
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn came(context: *mut c_void, timed_out: bool) {
+    crate::window::win32::hoptrace::hop("sig", timed_out as u64);
     // SAFETY: the `Box<WaitContext>` `register` made, alive until the wait is unregistered.
     let context = unsafe { &*(context as *const WaitContext) };
     let outcome = if timed_out { WAIT_TIMED_OUT } else { WAIT_SIGNALLED };
     context.outcome.store(outcome, Ordering::Release);
-    let _ = run_wake_guarded(context.wake.as_ref());
+    let woke = run_wake_guarded(context.wake.as_ref());
+    crate::window::win32::hoptrace::hop("cbx", woke as u64);
 }
 
 #[cfg(test)]

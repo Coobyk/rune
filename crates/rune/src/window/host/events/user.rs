@@ -103,11 +103,31 @@ impl Host {
             WakeEvent::FrameSlot(_) => {
                 // The frame that waited for room in the swap chain draws when signalled, or
                 // re-checks swap-chain and GPU liveness after a timeout (keeping backpressure
-                // while still full).
-                if let Some(w) = &mut self.win
-                    && w.native.slot.came_back() != crate::window::win32::slot::CameBack::Stale
-                {
-                    w.request_redraw();
+                // while still full). A frame built ahead of the signal presents at once: its
+                // build overlapped the previous frame's rasterize and compose, so the signal
+                // meets it ready rather than starting its build then.
+                let mut stash_presented = false;
+                if let Some(w) = &mut self.win {
+                    let back = w.native.slot.came_back();
+                    crate::window::win32::hoptrace::hop("wake", back as u64);
+                    if matches!(back, crate::window::win32::slot::CameBack::Ready | crate::window::win32::slot::CameBack::Probe)
+                        && let Some(frame) = w.native.pending_present.take()
+                    {
+                        crate::window::win32::hoptrace::hop("spres", 0);
+                        if let Some((gpu, _)) = self.gpu.as_mut() {
+                            gpu.queue.present(frame);
+                        }
+                        stash_presented = true;
+                        w.native.slot.presented();
+                        w.request_redraw();
+                        crate::window::win32::hoptrace::hop("rrq", 0);
+                    } else if back != crate::window::win32::slot::CameBack::Stale {
+                        w.request_redraw();
+                        crate::window::win32::hoptrace::hop("rrq", 0);
+                    }
+                }
+                if stash_presented {
+                    self.note_frame_texture_released();
                 }
             }
             #[cfg(not(target_os = "windows"))]
